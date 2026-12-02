@@ -223,6 +223,39 @@ header {
   line-height: 1.5;
 }
 
+/* AI 任务进度 / 出错提示：不会自动消失 */
+.ai-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 7px 6px 7px 12px;
+  border-radius: 8px;
+  background: var(--active-bg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-status span {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-status button {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.ai-status button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
 button.primary {
   border: none;
   background: var(--active-bar);

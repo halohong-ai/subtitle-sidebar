@@ -14,6 +14,8 @@ const options = {
   entryPoints: {
     'main-world': 'src/inject/main-world.ts',
     content: 'src/content/index.tsx',
+    background: 'src/background/index.ts',
+    options: 'src/options/options.ts',
   },
   outdir,
   bundle: true,

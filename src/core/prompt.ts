@@ -37,7 +37,7 @@ export function tagFromFilename(name: string): string | null {
 
 const isZh = (lang?: string) => !!lang && lang.toLowerCase().startsWith('zh');
 
-const SUMMARY_RULES = `只依据字幕原文，通读内容，按话题（不是固定时长）分段，每个话题一项：
+export const SUMMARY_RULES = `只依据字幕原文，通读内容，按话题（不是固定时长）分段，每个话题一项：
 - start：该话题开始的时间，格式 HH:MM:SS,mmm，严格递增，不超出视频时长
 - title：中文短标题
 - summary：1～3 句中文，概括这一段讲了什么`;

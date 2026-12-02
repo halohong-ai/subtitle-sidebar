@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { summarizeCues, translateCues } from '../core/ai';
 import type { ImportResult } from '../core/importer';
+import { aiChat, aiMessage } from '../content/ai-client';
 import { notesToMarkdown } from '../core/markdown';
 import { applyChineseCues, mergeCues } from '../core/normalize';
 import { buildPrompt, fileTag, type PromptMode } from '../core/prompt';
@@ -16,7 +18,7 @@ import {
 } from '../storage';
 import { copyText, downloadText, safeFilename } from './files';
 import { ImportDialog } from './ImportDialog';
-import { Menu } from './Menu';
+import { Menu, type AiMode } from './Menu';
 import { NotesTab } from './NotesTab';
 import { SummaryTab } from './SummaryTab';
 import { FontSize, Toolbar } from './Toolbar';
@@ -58,6 +60,9 @@ export function Panel({ adapter }: { adapter: SiteAdapter }) {
   const [tab, setTab] = useState<Tab>('transcript');
   const [importing, setImporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  /** AI 任务的进度或出错信息；busy 时显示「停止」 */
+  const [aiStatus, setAiStatus] = useState<{ text: string; busy?: boolean } | null>(null);
+  const aiCtrl = useRef<AbortController | null>(null);
 
   useEffect(() => {
     loadSettings().then(setSettings);
@@ -109,6 +114,9 @@ export function Panel({ adapter }: { adapter: SiteAdapter }) {
   };
 
   const { data, updateData } = useVideoData(videoKey);
+
+  // 换视频时停掉进行中的 AI 任务（已完成的部分已保存）
+  useEffect(() => () => aiCtrl.current?.abort(), [videoKey]);
 
   // 全屏时隐藏；跟随网站的深色模式
   useEffect(() => {
@@ -218,6 +226,112 @@ export function Panel({ adapter }: { adapter: SiteAdapter }) {
         setToast('复制失败，请再点一次');
       }
     },
+    /** AI 一键翻译 / 摘要：用后台代发的请求，翻好一块就显示一块；中途停止可接着续翻。 */
+    runAi: async (mode: AiMode) => {
+      if (!transcript || aiCtrl.current) return;
+      try {
+        const st = await aiMessage({ type: 'status' });
+        if (!st.configured) {
+          setAiStatus({ text: '还没有设置 AI：已为你打开设置页，填入 API Key 并保存后，再回来点一次。' });
+          aiMessage({ type: 'openOptions' }).catch(() => {});
+          return;
+        }
+      } catch (e) {
+        setAiStatus({ text: (e as Error).message });
+        return;
+      }
+      const ctrl = new AbortController();
+      aiCtrl.current = ctrl;
+      const signal = ctrl.signal;
+      // 后台 Service Worker 空闲 30 秒会被回收，任务进行中定时发消息保活
+      const ping = setInterval(() => aiMessage({ type: 'ping' }).catch(() => {}), 20_000);
+      const title = adapter.title();
+      const durationMs = (getVideo()?.duration || 0) * 1000;
+      let src: Transcript = transcript;
+      const done: string[] = [];
+      try {
+        if (mode !== 'summary') {
+          const resume = src.source === 'ai' && !!src.aiPending;
+          const lang = (src.lang || 'en').toLowerCase();
+          const origIsZh = lang.startsWith('zh');
+          const target = origIsZh ? 'en' : 'zh';
+          // 重新翻译时丢掉旧译文（如 YouTube 机翻）；续翻时保留已翻好的
+          let cues: Cue[] = resume ? src.cues : src.cues.map(({ trans: _t, ...c }) => c);
+          let cur: Transcript = {
+            ...src,
+            videoKey,
+            source: 'ai',
+            aiPending: true,
+            transLang: target,
+            label: origIsZh ? '中文 + 英文（AI 翻译）' : `${LANG_NAMES[lang.split('-')[0]] ?? '原文'} + 中文（AI 翻译）`,
+            cues,
+          };
+          // 第一块译好再替换显示：一开始就出错时，保留原来的字幕
+          let shown = false;
+          const r = await translateCues({
+            cues,
+            target,
+            title,
+            chat: aiChat,
+            signal,
+            onChunk: (m) => {
+              cues = cues.map((c, i) => (m.has(i) ? { ...c, trans: m.get(i) } : c));
+              cur = { ...cur, cues };
+              const snap = cur;
+              updateData((d) => ({ ...d, transcript: snap }));
+              if (!shown) {
+                shown = true;
+                setTab('transcript');
+              }
+            },
+            onProgress: (a, n) =>
+              setAiStatus({ busy: true, text: `AI 翻译中：${a}/${n} 块${resume ? '（接着上次继续）' : ''}` }),
+          });
+          if (r.missed) {
+            src = cur;
+          } else {
+            const { aiPending: _p, ...fin } = cur;
+            src = fin;
+            if (shown || resume) updateData((d) => ({ ...d, transcript: fin }));
+          }
+          done.push(
+            r.missed
+              ? `字幕 ${r.total - r.missed}/${r.total} 句（${r.missed} 句没译出，再点一次可补齐）`
+              : `字幕 ${r.total} 句`,
+          );
+        }
+        if (mode !== 'trans') {
+          setAiStatus({ busy: true, text: 'AI 生成摘要中…' });
+          const items = await summarizeCues({
+            cues: src.cues,
+            title,
+            durationMs,
+            chat: aiChat,
+            signal,
+            onProgress: (i, n) => {
+              if (n > 1) setAiStatus({ busy: true, text: `AI 生成摘要中：${i + 1}/${n} 段…` });
+            },
+          });
+          signal.throwIfAborted();
+          updateData((d) => ({ ...d, summary: items }));
+          setTab('summary');
+          done.push(`摘要 ${items.length} 项`);
+        }
+        setAiStatus(null);
+        setToast(`AI 完成：${done.join('，')}`);
+      } catch (e) {
+        if (signal.aborted) {
+          setAiStatus(null);
+          setToast('已停止，已完成的部分已保存');
+        } else {
+          const msg = e instanceof Error ? e.message : String(e);
+          setAiStatus({ text: `AI 出错：${msg}${done.length ? `（已完成：${done.join('，')}）` : ''}` });
+        }
+      } finally {
+        clearInterval(ping);
+        if (aiCtrl.current === ctrl) aiCtrl.current = null;
+      }
+    },
     restoreSite: () => {
       updateData((d) => ({ ...d, transcript: undefined }));
       setToast('已恢复为网站字幕');
@@ -291,6 +405,10 @@ export function Panel({ adapter }: { adapter: SiteAdapter }) {
         </nav>
         <FontSize onStep={stepFont} />
         <Menu
+          aiBusy={!!aiStatus?.busy}
+          onAi={actions.runAi}
+          onAiStop={() => aiCtrl.current?.abort()}
+          onAiSettings={() => aiMessage({ type: 'openOptions' }).catch((e) => setAiStatus({ text: e.message }))}
           hasTranscript={!!transcript}
           imported={!!data?.transcript}
           onImport={() => setImporting(true)}
@@ -325,6 +443,20 @@ export function Panel({ adapter }: { adapter: SiteAdapter }) {
       {toast && (
         <div class="toast" role="status">
           {toast}
+        </div>
+      )}
+
+      {aiStatus && (
+        <div class="ai-status" role="status">
+          <span>{aiStatus.text}</span>
+          <button
+            type="button"
+            title={aiStatus.busy ? '停止 AI 任务' : '关闭'}
+            aria-label={aiStatus.busy ? '停止 AI 任务' : '关闭'}
+            onClick={() => (aiStatus.busy ? aiCtrl.current?.abort() : setAiStatus(null))}
+          >
+            {aiStatus.busy ? '停止' : '×'}
+          </button>
         </div>
       )}
 

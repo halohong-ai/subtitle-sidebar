@@ -35,6 +35,7 @@ export function SummaryTab({ items, getVideo, notedStarts, onToggleNote }: Props
     return (
       <div class="empty">
         <p>还没有摘要。</p>
+        <p>已在「AI 设置」填好 API Key 的话，点右上角 ⋯ →「AI 自动翻译 + 摘要」或「AI 仅生成摘要」，一步完成。没有 Key 也可以手动：</p>
         <p>第一步：点右上角 ⋯ →「复制 AI 提示词」，粘贴到任意 AI。</p>
         <p>第二步：AI 返回摘要后，再点右上角 ⋯ →「导入」，导入此摘要。</p>
       </div>

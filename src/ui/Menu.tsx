@@ -1,7 +1,15 @@
 import { useState } from 'preact/hooks';
 
+/** both：翻译 + 摘要；trans：仅翻译；summary：仅摘要 */
+export type AiMode = 'both' | 'trans' | 'summary';
+
 interface Props {
   hasTranscript: boolean;
+  /** AI 任务进行中 */
+  aiBusy: boolean;
+  onAi: (mode: AiMode) => void;
+  onAiStop: () => void;
+  onAiSettings: () => void;
   imported: boolean;
   onImport: () => void;
   onCopySummary: () => void;
@@ -32,6 +40,33 @@ export function Menu(props: Props) {
         <>
           <div class="menu-backdrop" onClick={() => setOpen(false)} />
           <div class="menu-list" role="menu">
+            {props.aiBusy ? (
+              <button type="button" role="menuitem" onClick={run(props.onAiStop)}>
+                停止 AI 任务
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!props.hasTranscript}
+                  title="用「AI 设置」里填的 API Key，自动翻译全部字幕并生成摘要"
+                  onClick={run(() => props.onAi('both'))}
+                >
+                  AI 自动翻译 + 摘要
+                </button>
+                <button type="button" role="menuitem" disabled={!props.hasTranscript} onClick={run(() => props.onAi('trans'))}>
+                  AI 仅翻译字幕
+                </button>
+                <button type="button" role="menuitem" disabled={!props.hasTranscript} onClick={run(() => props.onAi('summary'))}>
+                  AI 仅生成摘要
+                </button>
+              </>
+            )}
+            <button type="button" role="menuitem" onClick={run(props.onAiSettings)}>
+              AI 设置（API Key）…
+            </button>
+            <hr />
             <button
               type="button"
               role="menuitem"

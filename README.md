@@ -2,7 +2,7 @@
 
 Chrome / Edge 扩展：在 YouTube 和 B站视频右侧显示字幕浮窗，随播放自动滚动、点哪句跳哪句、可全文搜索，支持双语对照。
 
-当前版本：**1.0.0**，全部功能免费，不收集任何数据。
+当前版本：**1.1.0**，全部功能免费，不收集任何数据。1.1.0 新增：填入自己的 API Key，一键 AI 翻译字幕、生成摘要。
 
 ![字幕侧栏在 YouTube 上的样子](store/screenshots/0-real-bilingual.png)
 
@@ -50,6 +50,28 @@ npm run build
 - 单句循环：播到句尾跳回句首；循环中点别的句子就改循环那一句
 - 快捷键：`[` 上一句，`]` 下一句，`\` 开关单句循环（在输入框里打字时不响应）
 
+### AI 一键翻译和摘要（1.1.0）
+
+不用再手动复制提示词、导入文件：在设置页填一次自己的 API Key，之后点一下就能自动完成。
+
+1. 浮窗右上角 ⋯ →「AI 设置（API Key）…」，打开设置页
+2. 选服务商：预置 DeepSeek、通义千问（阿里云百炼）、Kimi、智谱 GLM、OpenAI，也可填任意 OpenAI 兼容接口（`/chat/completions`）。模型名可改，服务商改名时不用等扩展更新
+3. 粘贴 API Key，点「测试连接」，再点「保存」
+4. 回到视频，⋯ →「AI 自动翻译 + 摘要」，或「AI 仅翻译字幕」「AI 仅生成摘要」
+
+细节：
+
+- 翻译方向：外语视频翻成中文，中文视频翻成英文。重新翻译时丢掉原来的机翻译文，只依据原文
+- 分块翻译：每块 60 句，同时 3 块，附上一块的最后 5 句作上下文；翻好一块就替换显示一块，顶部显示进度和「停止」
+- 漏译的句子单独补问一次；输出被截断时把该块对半拆开重试；限流、网络抖动自动重试，Key 无效、余额不足等配置错误直接提示原因
+- 断点续翻：中途停止或出错，已翻好的部分已保存；再点一次只补没翻的句子
+- 摘要：规则与「复制AI提示词」相同（按话题分段、中文标题和概括），超长视频分段生成后合并，再按 summary.json 规则校验
+- 结果和导入的内容一样按视频保存，可随时「恢复为网站字幕」
+- API Key 只存在本机 `chrome.storage.local`，不同步；请求由扩展后台直接发往你填写的接口地址，字幕只发给你选的服务商。预置服务商的地址写在 `host_permissions`；自定义地址保存时再向你申请权限（`optional_host_permissions`）
+- 不想用 Key 时，原来的「复制AI提示词 + 导入」仍然可用
+
+代码：`src/core/ai.ts`（分块、重试、摘要整理，可单测）、`src/background/`（后台代发请求）、`src/options/` + `static/options.html`（设置页）、`src/content/ai-client.ts`（浮窗与后台的消息）。
+
 ### 摘要、笔记（M3）
 
 浮窗分三个标签：字幕 / 摘要 / 笔记。右上角 ⋯ 菜单里依次是：
@@ -95,12 +117,14 @@ npm run build
 src/
   sites/        站点适配器（youtube.ts、bilibili.ts，以及各自的轨道选择 *-tracks.ts）
   inject/       主世界脚本：拦截字幕请求、读取播放器数据
-  content/      内容脚本入口、与主世界通信、播放同步
+  content/      内容脚本入口、与主世界通信、播放同步、与后台的 AI 消息
+  background/   后台 Service Worker：代发 AI 请求（不受网页跨域限制）
+  options/      AI 设置页（页面在 static/options.html）
   core/         与网站无关的纯逻辑：json3 解析、合句、中英配对、时间格式、
-                SRT 读写、摘要校验、导入识别、AI 提示词、笔记 Markdown
+                SRT 读写、摘要校验、导入识别、AI 提示词、AI 分块翻译与摘要、笔记 Markdown
   ui/           浮窗（Preact，渲染在 Shadow DOM 里）
   storage.ts    设置与每个视频的数据（导入内容、笔记）
-static/         manifest.json
+static/         manifest.json、设置页 options.html
 tests/          单元测试；harness/ 是端到端测试
 ```
 

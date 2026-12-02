@@ -38,6 +38,8 @@ export interface Transcript {
   /** 浮窗顶部显示的来源说明 */
   label: string;
   cues: Cue[];
+  /** AI 翻译还没全部完成（中途停止或出错）；再次运行时只补没翻的句子 */
+  aiPending?: boolean;
 }
 
 /** 摘要：与 bilingual-srt-translator skill 的 summary.json 对应，start 已换算成毫秒。 */
